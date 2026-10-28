@@ -22,3 +22,8 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
+      # Opcional: PEM da CA do Supabase (pode colar numa linha só, com \n). Com ela o certificado
+      # do banco é verificado; sem ela o TLS segue sem verificação, como antes. Ao usar, NÃO
+      # coloque sslmode na DATABASE_URL: o pg aplica o sslmode por cima e ignora o certificado.
+      - key: PG_CA_CERT
+        sync: false
