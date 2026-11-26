@@ -352,6 +352,9 @@
   @media(max-width:620px){
     .race .restat{order:-1; margin-top:0; gap:4px 16px; font-size:15px}
     #soloToggle.fx-off, #tapHint.fx-off{display:none}
+    /* celular: seletor de modo e reiniciar abaixo do texto. O teclado já abre no toque que inicia o treino;
+       com o seletor no meio, o texto ficava atrás do teclado até a 1ª tecla (e pulava ao sumir o seletor) */
+    body.is-mobile #soloToggle, body.is-mobile #restartRow{order:1}
   }
 
   /* duelo/bot: no modo foco as barras ficam, só mais discretas */
@@ -550,6 +553,9 @@
     padding:1px 5px; border-radius:4px; background:var(--bg2);
   }
   .btn-restart:hover .kbd, .btn-restart:focus-visible .kbd{color:var(--you); border-color:var(--you)}
+  /* as teclas do atalho só fazem sentido com teclado físico (no celular o botão fica só com o rótulo) */
+  .btn-restart .kbd-keys{display:contents}
+  body.is-mobile .btn-restart .kbd-keys{display:none}
 
   /* nome obrigatório */
   input.txt.err{--c:var(--err); animation:shake .3s}
@@ -770,7 +776,7 @@
         <button type="button" class="btn ghost lb-link" onclick="openLeaderboard()" data-i18n="leaderboard_link">🏆 Ranking</button>
         <button type="button" class="btn ghost code-link" id="codeLink" onclick="openCodeBox()" data-i18n="have_code_btn">Tenho um código</button>
         <div class="code-box hidden" id="codeBox">
-          <input id="codeInput" class="txt code-input" maxlength="5" placeholder="·····" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" data-i18n-aria="code_label">
+          <input id="codeInput" class="txt code-input" maxlength="8" placeholder="·····" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" data-i18n-aria="code_label">
           <button type="button" class="btn" id="codeGoBtn" onclick="joinByCode()" disabled data-i18n="code_join_btn">Entrar</button>
         </div>
         <button type="button" class="btn ghost" id="soundBtn" onclick="toggleSound()">🔊</button>
@@ -887,10 +893,10 @@
 
       <div class="restart-row hidden" id="restartRow">
         <button type="button" class="btn-restart" id="restartBtn" onclick="restartSolo()">
-          <span class="kbd">tab</span> + <span class="kbd">enter</span> <span data-i18n="restart_label">reiniciar</span>
+          <span class="kbd-keys"><span class="kbd">tab</span> + <span class="kbd">enter</span></span> <span data-i18n="restart_label">reiniciar</span>
         </button>
         <button type="button" class="btn-restart" id="escBackBtn" onclick="goHome()">
-          <span class="kbd">esc</span> <span data-i18n="esc_back_label">voltar</span>
+          <span class="kbd-keys"><span class="kbd">esc</span></span> <span data-i18n="esc_back_label">voltar</span>
         </button>
       </div>
     </section>
@@ -1627,9 +1633,9 @@ function show(id){
   SCREENS.forEach(s=>$('screen-'+s).classList.toggle('hidden', s!==id));
   if(prev!==id) window.scrollTo(0,0);   // tela nova começa no topo (sem pulo na 1ª tecla)
   $('langSwitch').style.display = (id==='home') ? '' : 'none';
-  // o campo da corrida fica fora das seções: fora da corrida ele não pode segurar o foco
+  // o campo da corrida fica fora das seções: fora da corrida ele não pode segurar o foco nem guardar o texto
   const hi=$('hidden-input');
-  if(id!=='race' && id!=='ready' && document.activeElement===hi) hi.blur();
+  if(!inputScreen(id)){ if(document.activeElement===hi) hi.blur(); hi.value=''; }
   if(id==='home'){
     renderBanners();
     updateSegUI();
@@ -1642,6 +1648,8 @@ function currentScreen(){
   for(const s of SCREENS){ if(!$('screen-'+s).classList.contains('hidden')) return s; }
   return 'home';
 }
+// telas em que o campo da corrida pode ter foco (na espera da revanche o teclado fica aberto até a largada)
+function inputScreen(id){ return id==='race' || id==='ready' || (id==='wait' && !!waitState && waitState.kind==='rematch'); }
 // telas de resultado: trava atalhos por 600 ms para um Enter de reflexo não pular o resultado
 let resultShownAt=0;
 function showResult(id){
@@ -1831,13 +1839,16 @@ function closeCodeBox(){
   $('codeBox').classList.add('hidden');
   $('codeLink').classList.remove('hidden');
 }
-function onCodeInput(){
-  const i=$('codeInput'), v=i.value.toUpperCase().replace(ROOM_CODE_DROP, '').slice(0,5);
-  if(i.value!==v) i.value=v;
+function normCode(s){ return s.toUpperCase().replace(ROOM_CODE_DROP, '').slice(0,5); }
+// no meio de uma composição (Gboard em minúsculas) o campo não é reescrito: isso cancelava a composição e o
+// teclado repetia letras ("un74g" virava "UUNUN"); corrige quando ela termina
+function onCodeInput(e){
+  const i=$('codeInput'), v=normCode(i.value);
+  if(!(e && e.isComposing) && i.value!==v) i.value=v;
   $('codeGoBtn').disabled = v.length!==5;
 }
 function joinByCode(){
-  const v=$('codeInput').value;
+  const v=normCode($('codeInput').value);
   if(v.length!==5 || !ensureName()) return;
   pendingRoom=v;
   closeCodeBox();
@@ -2149,6 +2160,8 @@ function rematch(){
   if(ctx && ctx.bot){ startBot(); return; }
   if(!ctx || !ctx.mp || ctx.oppGone) return;
   enterWait('rematch');
+  // celular: o "pronto" da revanche é automático (sem toque); o foco vem deste toque (o iPhone só abre o teclado assim)
+  if(IS_MOBILE) $('hidden-input').focus();
   send('rematch',{});
 }
 function rematchDeclined(){
@@ -2771,7 +2784,8 @@ function buildRace(){
   show('race');
   ctx.focusApplied=false;
   ctx.keyDeltas=[]; ctx.lastKeyAt=0;
-  ctx.rawLen=0; ctx.painted=0; ctx.oppIdx=0; ctx.scrollY=0;
+  ctx.rawLen=0; ctx.seen=''; ctx.skip=0; ctx.painted=0; ctx.oppIdx=0; ctx.scrollY=0;
+  ctx.dropRaw=null; ctx.compBlocked=false; ctx.compBase=null;
   exitFocusMode();
   const passage=$('passage');
   const frag=document.createDocumentFragment();
@@ -2943,7 +2957,9 @@ function beginRace(startAt){
   ctx.started=true;
   const inp=$('hidden-input');
   if(!imeComposing) inp.value='';
-  ctx.rawLen=inp.value.length;     // o que sobrou de uma composição de antes da largada não conta
+  ctx.rawLen=inp.value.length;     // o que sobrou de uma composição de antes da largada não conta...
+  ctx.seen=inp.value; ctx.skip=ctx.rawLen;   // ...nem como letra certa: o campo passa a ser lido daqui
+  ctx.dropRaw=null; ctx.compBlocked=false; ctx.compBase=null;
   inp.focus();
   if(ctx.waitingFirstKey) return;  // treino: o relógio liga na 1ª tecla
   ctx.startTime = startAt || Date.now();
@@ -2958,15 +2974,30 @@ function startClock(){
 
 /* ---------- entrada de texto ----------
    ctx.value é sempre o prefixo correto. Letra errada não passa (o traço não anda).
+   O campo é lido como uma sequência de teclas, igual ao computador: o caractere que não bate com a
+   posição atual é descartado (1 erro) e o seguinte é comparado com a MESMA posição.
    Composição (IME do Android/Gboard, teclas mortas de acento): processa durante a composição
    sem reescrever o campo (isso cancelaria a composição) e só corrige o campo quando ela termina.
-   ctx.rawLen = quantos caracteres do campo já foram contados para a precisão (sem contar duas vezes). */
+   ctx.rawLen = quantos caracteres do campo já foram contados para a precisão (sem contar duas vezes);
+   ctx.seen = o campo como ficou no último evento; ctx.skip = início da leitura (composição de antes do "Vai!");
+   ctx.dropRaw = o campo antes da última correção (o teclado pode recompor a partir dele);
+   ctx.compBlocked/compBase = composição barrada (ditado) e o ponto para onde tudo volta quando ela fechar. */
 let imeComposing=false;
 const DEAD_KEYS='´`^~¨\'"';
 function fold(c){ return (c.normalize ? c.normalize('NFD').charAt(0) : c).toLowerCase(); }
 // compara sem maiúsculas e sem acento (os textos são sem acento; quem digita "não" por hábito não é barrado)
 function same(a, b){ return a===b || (a!=null && b!=null && fold(a)===fold(b)); }
-function matchLen(raw, T){ let i=0; while(i<raw.length && i<T.length && same(raw[i], T[i])) i++; return i; }
+// lê raw a partir de raw[from] com o texto na posição j: ok[i] = raw[i] valeu; exp[i] = posição esperada
+// quando raw[i] chegou; doneAt = índice em que o texto ficou completo (o que vem depois não conta)
+function walkInput(raw, T, from, j){
+  const ok=[], exp=[]; let doneAt=-1;
+  for(let i=from;i<raw.length;i++){
+    exp[i]=j;
+    ok[i] = j<T.length && same(raw[i], T[j]);
+    if(ok[i] && ++j===T.length) doneAt=i;
+  }
+  return {cp:j, ok, exp, doneAt, from};
+}
 
 function processInput(composing, inputType){
   const inp=$('hidden-input');
@@ -2975,10 +3006,26 @@ function processInput(composing, inputType){
     if(!composing && inp.value) inp.value='';
     return;
   }
-  const T=ctx.text, prevLen=ctx.value.length;
-  // colar/arrastar ou bloco grande de uma vez (área de transferência do teclado, ditado) não passa
-  if(inputType==='insertFromPaste' || inputType==='insertFromDrop' || inp.value.length-ctx.rawLen>16){
-    if(!composing){ inp.value=ctx.value; ctx.rawLen=prevLen; }
+  const T=ctx.text, prevLen=ctx.value.length, seen=ctx.seen||'';
+  // composição barrada (ditado, bloco grande): nada dela vale; quando ela fecha, o campo, o progresso e a
+  // precisão voltam ao que eram quando ela começou
+  if(ctx.compBlocked){
+    if(composing) return;
+    ctx.compBlocked=false;
+    const base = (ctx.compBase!=null && ctx.compBase<=prevLen) ? ctx.compBase : prevLen;
+    if(ctx.compBase!=null){ ctx.keys=ctx.compKeys; ctx.errs=ctx.compErrs; }
+    ctx.compBase=null;
+    rejectInput(base);
+    return;
+  }
+  // colar/arrastar, bloco grande de uma vez (área de transferência do teclado) ou várias palavras num evento
+  // só (ditado: a composição cresce palavra a palavra, " casa", " bonita"...) não passam. Digitar letra a
+  // letra, deslizar (uma palavra por vez) e tocar numa sugestão ("bonita ") continuam valendo.
+  const grow=inp.value.length-seen.length;
+  if(inputType==='insertFromPaste' || inputType==='insertFromDrop' || inp.value.length-ctx.rawLen>16 ||
+     (grow>=4 && /\s\S/.test(inp.value.slice(-grow)))){
+    if(composing) ctx.compBlocked=true;   // não dá para reescrever no meio da composição: decide quando ela fechar
+    else rejectInput(prevLen);
     flashReject();
     return;
   }
@@ -2987,28 +3034,40 @@ function processInput(composing, inputType){
   if(ctx.startTip){ ctx.startTip=false; tipMark('start'); }
 
   const raw=inp.value;
-  let cp=matchLen(raw, T), dead=-1;
-  // tecla morta sem combinação (ex.: "´" + "p" vira "´p"): o acento solto é o erro e a letra vale
-  if(cp<raw.length-1 && DEAD_KEYS.includes(raw[cp]) && same(raw[cp+1], T[cp])){
-    dead=cp;
-    cp=matchLen(raw.slice(0, dead) + raw.slice(dead+1), T);
+  if((ctx.skip||0)>raw.length) ctx.skip=raw.length;   // a composição de antes da largada encolheu (apagou)
+  // teclado que recompõe "às cegas" depois da correção do campo (modelo Samsung): devolve a letra já descartada
+  // na mesma posição e acrescenta a nova. O que ele devolveu já foi cobrado; só o que vem depois conta.
+  if(ctx.dropRaw){
+    if(raw.length>ctx.dropRaw.length && raw.startsWith(ctx.dropRaw) && ctx.rawLen===prevLen && !/^delete/.test(inputType)) ctx.rawLen=ctx.dropRaw.length;
+    ctx.dropRaw=null;
   }
+  // letra errada no meio de uma palavra composta é só descartada: o resto da palavra vale sem apagar.
+  // A tecla morta solta ("´" + "p" vira "´p") também é só um caractere descartado.
+  let m=walkInput(raw, T, ctx.skip||0, 0);
+  // o teclado TROCOU o que já valia sem apagar (autocorreção para outra palavra): o que valia continua
+  // valendo e só o que veio depois é lido (senão o traço volta e a autocorreção prende o jogador na palavra)
+  if(m.cp<prevLen && raw.length>=seen.length && !/^delete/.test(inputType)) m=walkInput(raw, T, seen.length, prevLen);
+  const cp=m.cp;
   // acento ainda pendente no fim da composição: decide quando ela fechar
   let end=raw.length;
-  if(composing && end>cp+(dead>=0?1:0) && DEAD_KEYS.includes(raw[end-1])) end--;
-  // precisão: cada caractere novo conta uma vez; depois do 1º erro, tudo até corrigir é erro
-  let newErrs=0;
-  for(let i=ctx.rawLen;i<end;i++){
+  if(composing && end>m.from && !m.ok[end-1] && DEAD_KEYS.includes(raw[end-1])) end--;
+  // depois de completar o texto nada conta (ex.: espaço automático do teclado depois da última palavra)
+  if(m.doneAt>=0) end=Math.min(end, m.doneAt+1);
+  // precisão: cada caractere novo conta uma vez; cada descartado é um erro
+  let newErrs=0, missAt=-1;
+  for(let i=Math.max(ctx.rawLen, m.from);i<end;i++){
     ctx.keys++;
-    const j = (dead>=0 && i>dead) ? i-1 : i;   // posição no texto sem o acento solto
-    if(i===dead || j>=cp){ ctx.errs++; newErrs++; }
+    if(!m.ok[i]){ ctx.errs++; newErrs++; if(missAt<0) missAt=m.exp[i]; }
   }
-  if(dead>=0 || end>cp) flashReject(newErrs>0 ? cp : -1);
-  if(newErrs) noteMiss(T[cp]);
+  if(newErrs){ flashReject(missAt); noteMiss(T[missAt]); }
 
   const v=T.slice(0, cp);   // guarda sempre a grafia canônica do texto-alvo
-  if(composing) ctx.rawLen=end;
-  else { if(inp.value!==v) inp.value=v; ctx.rawLen=v.length; }
+  if(composing){ ctx.rawLen=end; ctx.seen=raw.slice(0, end); }
+  else {
+    if(raw!==v){ inp.value=v; ctx.dropRaw=raw; }   // lembra o que o teclado ainda pode achar que está no campo
+    keepCaretAtEnd();
+    ctx.rawLen=v.length; ctx.seen=v; ctx.skip=0;
+  }
 
   // intervalo entre teclas aceitas (o servidor usa para detectar digitação robótica)
   if(v.length>prevLen){
@@ -3017,7 +3076,24 @@ function processInput(composing, inputType){
     ctx.lastKeyAt=now;
     ctx.blockRun=0;
   }
-  if(v.length===prevLen) return;
+  if(v.length!==prevLen) setProgress(v);
+}
+// entrada barrada: o campo volta às primeiras `base` letras do texto e nada do que entrou conta
+function rejectInput(base){
+  const inp=$('hidden-input'), v=ctx.text.slice(0, base);
+  if(inp.value!==v) inp.value=v;
+  keepCaretAtEnd();
+  ctx.rawLen=v.length; ctx.seen=v; ctx.skip=0; ctx.dropRaw=null;
+  if(v.length!==ctx.value.length) setProgress(v);
+}
+// o cursor do campo escondido fica sempre no fim: deslizar na barra de espaço (Gboard/Samsung), o trackpad do
+// iPhone ou as setas não podem fazer a próxima palavra entrar no meio do que já foi digitado
+function keepCaretAtEnd(){
+  const inp=$('hidden-input'), n=inp.value.length;
+  if(document.activeElement===inp && (inp.selectionStart!==n || inp.selectionEnd!==n)){ try{ inp.setSelectionRange(n, n); }catch(e){} }
+}
+function setProgress(v){
+  const T=ctx.text;
   ctx.value=v;
   // replay do Texto Duelel: instante em que cada bloco de 10 letras certas foi alcançado
   if(ctx.marks) while(v.length>=(ctx.marks.length+1)*GHOST_STEP) ctx.marks.push(Date.now()-ctx.startTime);
@@ -3033,7 +3109,11 @@ function processInput(composing, inputType){
 }
 function initInput(){
   const inp=$('hidden-input');
-  inp.addEventListener('compositionstart', ()=>{ imeComposing=true; });
+  inp.addEventListener('compositionstart', ()=>{
+    imeComposing=true;
+    // ponto de volta se esta composição for barrada (ditado)
+    if(ctx && ctx.started && !ctx.ended && !ctx.compBlocked){ ctx.compBase=ctx.value.length; ctx.compKeys=ctx.keys; ctx.compErrs=ctx.errs; }
+  });
   inp.addEventListener('compositionend', ()=>{
     imeComposing=false;
     // o valor final da composição já está no campo; processa fora do evento para poder corrigi-lo
@@ -3042,8 +3122,54 @@ function initInput(){
   inp.addEventListener('input', (e)=>processInput(e.isComposing || imeComposing, e.inputType||''));
   inp.addEventListener('paste', (e)=>e.preventDefault());
   inp.addEventListener('drop', (e)=>e.preventDefault());
+  inp.addEventListener('blur', ()=>{
+    imeComposing=false;   // perder o foco encerra a composição (um compositionend perdido não trava o campo)
+    if(ctx && ctx.compBlocked) processInput(false, '');   // ditado barrado: o campo volta já, não na próxima tecla
+    // celular no meio da corrida (depois da 1ª tecla a dica some): o teclado fechou; a dica de toque volta e,
+    // no treino, o reiniciar/voltar também (com o teclado aberto eles ficam escondidos, como no modo foco)
+    if(IS_MOBILE && raceLive() && ctx.focusApplied){
+      const th=$('tapHint');
+      th.textContent=t('tap_hint'); th.classList.add('show'); th.classList.remove('fx-off');
+      if(ctx.solo) $('restartRow').classList.remove('fx-off');
+    }
+  });
+  inp.addEventListener('focus', ()=>{
+    if(ctx && ctx.focusApplied){ $('tapHint').classList.add('fx-off'); $('restartRow').classList.add('fx-off'); }
+    // um commit atrasado do teclado depois do fim devolve o foco ao campo (a seleção continua nele):
+    // fora das telas da corrida, ou com a sua corrida já terminada (esperando o resultado do duelo),
+    // ele solta de novo, senão o teclado reaparece por cima do resultado
+    setTimeout(()=>{
+      const scr=currentScreen();
+      if(document.activeElement===inp && (!inputScreen(scr) || (scr==='race' && ctx && ctx.finished))){ inp.blur(); if(!inputScreen(scr)) inp.value=''; }
+    }, 0);
+  });
+  // o cursor do campo volta para o fim se o teclado o mover (fora de uma composição)
+  document.addEventListener('selectionchange', ()=>{ if(!imeComposing && raceLive() && ctx.started) keepCaretAtEnd(); });
   // tocar/clicar no texto devolve o foco (no celular abre o teclado), inclusive na contagem
-  $('textArea').addEventListener('click', ()=>{ if(ctx && !ctx.ended && currentScreen()==='race') inp.focus(); });
+  $('textArea').addEventListener('click', ()=>{ if(raceLive()) focusRaceInput(); });
+  if(IS_MOBILE){
+    // celular: um toque fora do texto (HUD, barras, margem) não derruba o foco (o teclado fechava sem aviso)...
+    document.addEventListener('mousedown', (e)=>{
+      if(raceLive() && document.activeElement===inp && !(e.target.closest && e.target.closest('input,textarea,select'))) e.preventDefault();
+    }, true);
+    // ...e, se o teclado foi fechado, tocar em qualquer ponto da tela da corrida abre de novo (foco dentro do toque).
+    // Fica no .wrap (que ocupa a tela toda), não no document: no iPhone um toque em área "não clicável" só gera
+    // click se algum ancestral abaixo do body escuta click
+    document.querySelector('.wrap').addEventListener('click', (e)=>{
+      if(raceLive() && !(e.target.closest && e.target.closest('#textArea,a,button,input,textarea,select,label'))) focusRaceInput();
+    });
+  }
+}
+// corrida em que ainda se digita: na contagem e durante a corrida; não depois de terminar a sua parte
+function raceLive(){ return !!ctx && !ctx.ended && !ctx.finished && currentScreen()==='race'; }
+// foca o campo da corrida dentro de um toque. iPhone: focus() num campo que já tem foco não reabre o
+// teclado (o foco pode ter vindo de fora de um toque, como na revanche), então solta e foca de novo,
+// só quando o teclado parece fechado (com ele aberto a área visível encolhe)
+const IS_ANDROID=/Android/i.test(navigator.userAgent);
+function focusRaceInput(){
+  const inp=$('hidden-input'), vv=window.visualViewport;
+  if(IS_MOBILE && !IS_ANDROID && document.activeElement===inp && !imeComposing && !(vv && vv.height<window.innerHeight*0.8)) inp.blur();
+  inp.focus();
 }
 
 // tecla bloqueada: traço vermelho com tremor; com erro de letra (idx >= 0), a letra esperada
@@ -3398,6 +3524,8 @@ document.addEventListener('keydown',(e)=>{
     }
     if(e.key==='Enter' && tabArmed && ctx.solo){ e.preventDefault(); tabArmed=false; restartSolo(); return; }
     if(e.key!=='Shift') tabArmed=false;
+    // setas/Home/End moveriam o cursor do campo escondido para o meio do que já foi digitado
+    if(e.target===$('hidden-input') && /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(e.key)){ e.preventDefault(); return; }
     if(e.key==='Escape'){
       if(ctx.mp) toast(t('leave_blocked'), 'info', 3000);   // não sai no meio do duelo
       else goHome();
@@ -3457,6 +3585,7 @@ $('nick').addEventListener('keydown',(e)=>{
   if(pendingRoom) joinPending(); else if(pendingChallenge) acceptChallenge(); else startLastMode();
 });
 $('codeInput').addEventListener('input', onCodeInput);
+$('codeInput').addEventListener('compositionend', ()=>setTimeout(onCodeInput, 0));
 $('codeInput').addEventListener('keydown',(e)=>{
   if(e.key!=='Enter' || e.repeat) return;
   e.preventDefault();
