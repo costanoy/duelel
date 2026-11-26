@@ -58,7 +58,7 @@ Without a `DATABASE_URL` env var pointing to a Postgres database, the server sti
 - `PG_CA_CERT` (optional): the database CA certificate (PEM, with its line breaks), so TLS is actually verified. When you use it, don't put `sslmode` in `DATABASE_URL`, or it overrides this setting.
 - `PORT`: HTTP port (default 8080; Render sets it on its own).
 
-`READY_TIMEOUT_MS`, `CROSS_PLATFORM_AFTER_MS`, `RACE_MAX_MS`, `GRACE_MS` and `PRESENCE_THROTTLE_MS` only exist to speed up tests. Don't set them in production.
+`READY_TIMEOUT_MS`, `CROSS_PLATFORM_AFTER_MS`, `RACE_MAX_MS`, `GRACE_MS`, `PRESENCE_THROTTLE_MS` and `DB_RETRY_MS` only exist to speed up tests. Don't set them in production.
 
 ## Structure
 

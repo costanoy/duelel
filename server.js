@@ -6,7 +6,7 @@
      PG_CA_CERT (opcional) liga a verificação do certificado do banco
    Rodar:  npm install && npm start   (porta via env PORT, padrão 8080)
    Tempos ajustáveis por env (úteis em teste): READY_TIMEOUT_MS, CROSS_PLATFORM_AFTER_MS,
-   RACE_MAX_MS, GRACE_MS, PRESENCE_THROTTLE_MS.
+   RACE_MAX_MS, GRACE_MS, PRESENCE_THROTTLE_MS, DB_RETRY_MS.
    ========================================================================= */
 'use strict';
 
@@ -58,31 +58,28 @@ const PUBLIC_DIR = findPublicDir();
 // qualquer deploy/restart sem precisar de disco persistente no host, e o driver
 // `pg` é JS puro (sem compilação nativa, ao contrário do better-sqlite3).
 let pool = null;
-if (process.env.DATABASE_URL) {
-  const { Pool } = require('pg');
-  // PEM colado numa linha só (painel do Render) chega com '\n' literal: sem a troca o TLS não acha o certificado
-  const PG_CA = process.env.PG_CA_CERT ? process.env.PG_CA_CERT.replace(/\\n/g, '\n') : '';
-  // sslmode/ssl na DATABASE_URL é aplicado pelo pg POR CIMA da opção ssl abaixo, e aí o PG_CA_CERT é ignorado
-  const urlQuery = process.env.DATABASE_URL.split('?')[1] || '';
-  const urlSsl = /(?:^|&)(?:ssl|sslmode|sslrootcert|sslcert|sslkey|uselibpqcompat)=/i.test(urlQuery);
-  pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    // Com PG_CA_CERT (certificado do Supabase) o TLS é verificado de verdade; sem ele mantém o
-    // comportamento antigo, para não derrubar o deploy atual por falta do certificado.
-    ssl: PG_CA ? { ca: PG_CA } : { rejectUnauthorized: false },
-    // banco inalcançável vira erro em 10 s (error:"db" no ranking) em vez de pendurar; o padrão do pg espera sem limite.
-    // (statement_timeout/options de startup ficam de fora: o pooler do Supabase em modo transação pode recusá-los)
-    connectionTimeoutMillis: 10000,
-    query_timeout: 10000
-  });
-  pool.on('error', (e) => console.warn('[db] erro assíncrono no pool:', e.message));
-  // deixa claro no log do deploy se o certificado do banco está sendo conferido
-  if (urlSsl) {
-    console.warn('[db] TLS verificado: definido pelo sslmode/ssl da DATABASE_URL' +
-      (PG_CA ? ' (PG_CA_CERT ignorado: tire o sslmode da URL para usar o certificado)' : ''));
-  } else console.log('[db] TLS verificado: ' + (PG_CA ? 'sim' : 'não'));
-
-  (async () => {
+// Ranking disponível = o banco respondeu na última checagem. Vai no welcome e, quando muda, para todos
+// (lb_status): o cliente esconde o Ranking enquanto o banco não responde (ex.: projeto do Supabase pausado).
+// Fora do ar, o banco é checado de novo a cada DB_RETRY_MS; o mesmo erro só vai para o log uma vez.
+const DB_RETRY_MS = envMs('DB_RETRY_MS', 5 * 60 * 1000);
+let dbOk = false, dbRetryTimer = null, dbChecking = null, dbLastErr = '';
+function setDbOk(ok) {
+  if (dbOk === ok) return;
+  dbOk = ok;
+  console.log('[db] ranking ' + (ok ? 'disponível' : 'indisponível'));
+  const json = JSON.stringify({ type: 'lb_status', ok });
+  for (const ws of wss.clients) if (ws.readyState === 1) ws.send(json);
+}
+function retryDbLater() {
+  if (!pool || dbRetryTimer) return;
+  dbRetryTimer = setTimeout(() => { dbRetryTimer = null; prepareDb(); }, DB_RETRY_MS);
+  if (dbRetryTimer.unref) dbRetryTimer.unref();
+}
+// uma consulta falhou: checa o banco de novo (uma falha passageira não esconde o ranking)
+function dbFailed() { if (dbOk) prepareDb(); else retryDbLater(); }
+function prepareDb() {
+  if (!pool) return Promise.resolve();
+  if (!dbChecking) dbChecking = (async () => {
     try {
       // players: trava um player_id (dispositivo/navegador) ao PRIMEIRO nome que ele usar —
       // evita que a mesma pessoa crie várias entradas no ranking trocando de nome.
@@ -109,11 +106,45 @@ if (process.env.DATABASE_URL) {
       // e "você no ranking" procura pelo player_id
       await pool.query('CREATE INDEX IF NOT EXISTS scores_board_idx ON scores(platform, category, wpm DESC)');
       await pool.query('CREATE INDEX IF NOT EXISTS scores_player_idx ON scores(player_id)');
-      console.log('[db] Postgres (Supabase) pronto');
+      if (!dbOk) console.log('[db] Postgres (Supabase) pronto');
+      dbLastErr = '';
+      setDbOk(true);
     } catch (e) {
-      console.warn('[db] falha ao preparar tabelas no Postgres:', e.message);
+      if (e.message !== dbLastErr) console.warn('[db] falha ao preparar tabelas no Postgres:', e.message);
+      dbLastErr = e.message;
+      setDbOk(false);
+      retryDbLater();
+    } finally {
+      dbChecking = null;
     }
   })();
+  return dbChecking;
+}
+if (process.env.DATABASE_URL) {
+  const { Pool } = require('pg');
+  // PEM colado numa linha só (painel do Render) chega com '\n' literal: sem a troca o TLS não acha o certificado
+  const PG_CA = process.env.PG_CA_CERT ? process.env.PG_CA_CERT.replace(/\\n/g, '\n') : '';
+  // sslmode/ssl na DATABASE_URL é aplicado pelo pg POR CIMA da opção ssl abaixo, e aí o PG_CA_CERT é ignorado
+  const urlQuery = process.env.DATABASE_URL.split('?')[1] || '';
+  const urlSsl = /(?:^|&)(?:ssl|sslmode|sslrootcert|sslcert|sslkey|uselibpqcompat)=/i.test(urlQuery);
+  pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    // Com PG_CA_CERT (certificado do Supabase) o TLS é verificado de verdade; sem ele mantém o
+    // comportamento antigo, para não derrubar o deploy atual por falta do certificado.
+    ssl: PG_CA ? { ca: PG_CA } : { rejectUnauthorized: false },
+    // banco inalcançável vira erro em 10 s (error:"db" no ranking) em vez de pendurar; o padrão do pg espera sem limite.
+    // (statement_timeout/options de startup ficam de fora: o pooler do Supabase em modo transação pode recusá-los)
+    connectionTimeoutMillis: 10000,
+    query_timeout: 10000
+  });
+  pool.on('error', (e) => console.warn('[db] erro assíncrono no pool:', e.message));
+  // deixa claro no log do deploy se o certificado do banco está sendo conferido
+  if (urlSsl) {
+    console.warn('[db] TLS verificado: definido pelo sslmode/ssl da DATABASE_URL' +
+      (PG_CA ? ' (PG_CA_CERT ignorado: tire o sslmode da URL para usar o certificado)' : ''));
+  } else console.log('[db] TLS verificado: ' + (PG_CA ? 'sim' : 'não'));
+
+  prepareDb();
 } else {
   console.warn('[db] DATABASE_URL não configurada — ranking desativado');
 }
@@ -211,7 +242,7 @@ async function submitScore(ws, mode, wpm) {
       category, platform: cur.platform, best, improved, rank, total, prevRank,
       next: nx ? { name: nx.name, wpm: nx.wpm } : null, name: cur.name
     });
-  } catch (e) { console.warn('[db] falha ao salvar pontuação:', e.message); }
+  } catch (e) { console.warn('[db] falha ao salvar pontuação:', e.message); dbFailed(); }
 }
 
 // Cache curto do top 25 (evita 4 consultas por clique no ranking); zera quando alguma pontuação melhora.
@@ -280,9 +311,11 @@ async function leaderboardFor(c) {
         return row;
       });
     }
+    setDbOk(true);
     return out;
   } catch (e) {
     console.warn('[db] falha ao ler ranking:', e.message);
+    dbFailed();
     return Object.assign(emptyBoards(), { you: {}, error: 'db' });
   }
 }
@@ -504,7 +537,7 @@ wss.on('connection', (ws) => {
            lastIdx: 0, lastWpm: 0, lastAcc: 100,
            rematchWith: null, rematchWant: false, rematchCode: null, rematchLang: null,
            buckets: new Map(), strikes: 0, strikeAt: 0 };
-  send(ws, 'welcome', { id: ws.c.id, build: currentBuild() });
+  send(ws, 'welcome', { id: ws.c.id, build: currentBuild(), lb: dbOk });
   send(ws, 'presence', presenceSnapshot());
   presenceChanged();
 

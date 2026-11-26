@@ -503,6 +503,8 @@
   .lb-ppm{color:var(--you); font-weight:700; min-width:64px; text-align:right}
   .lb-empty{color:var(--dim); font-family:var(--mono); font-size:18px; padding:20px; text-align:center}
   .lb-link{font-size:17px; opacity:.85; min-width:200px}
+  /* banco do ranking fora do ar (o servidor avisa): os botões do Ranking somem em vez de abrir "indisponível" */
+  body.no-lb .lb-only{display:none !important}
 
   /* treino: segmented control Tempo/Texto */
   .seg{
@@ -773,7 +775,7 @@
       </div>
 
       <div class="opts-row">
-        <button type="button" class="btn ghost lb-link" onclick="openLeaderboard()" data-i18n="leaderboard_link">🏆 Ranking</button>
+        <button type="button" class="btn ghost lb-link lb-only" onclick="openLeaderboard()" data-i18n="leaderboard_link">🏆 Ranking</button>
         <button type="button" class="btn ghost code-link" id="codeLink" onclick="openCodeBox()" data-i18n="have_code_btn">Tenho um código</button>
         <div class="code-box hidden" id="codeBox">
           <input id="codeInput" class="txt code-input" maxlength="8" placeholder="·····" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" data-i18n-aria="code_label">
@@ -932,11 +934,11 @@
       <div class="btns">
         <button type="button" class="btn primary" id="rematchBtn" onclick="rematch()"><span id="rematchLbl">Revanche</span><span class="kbd-hint" aria-hidden="true">⏎</span></button>
         <button type="button" class="btn" id="newOppBtn" onclick="onNewOpp()" aria-keyshortcuts="N"><span id="newOppLbl">Novo oponente</span><span class="kbd-hint" aria-hidden="true">N</span></button>
-        <button type="button" class="btn" onclick="openLeaderboard()" data-i18n="leaderboard_btn_small">🏆 Ranking</button>
+        <button type="button" class="btn lb-only" onclick="openLeaderboard()" data-i18n="leaderboard_btn_small">🏆 Ranking</button>
         <button type="button" class="btn ghost" onclick="goHome()" data-i18n="home_btn">Início</button>
       </div>
       <div class="res-extra" id="resExtra">
-        <button type="button" class="rank-line hidden" id="resRank" onclick="openRankBoard()"></button>
+        <button type="button" class="rank-line lb-only hidden" id="resRank" onclick="openRankBoard()"></button>
         <div class="res-line hidden" id="resMiss"></div>
         <div class="chart hidden" id="resChart"></div>
         <button type="button" class="share-btn hidden" id="resShare" onclick="shareResult()" data-i18n="share_result_btn">↗ Compartilhar</button>
@@ -962,7 +964,7 @@
       </div>
       <div class="btns">
         <button type="button" class="btn primary" id="soloAgainBtn" onclick="startSoloSelected()"><span data-i18n="solo_again_btn">De novo</span><span class="kbd-hint" aria-hidden="true">⏎</span></button>
-        <button type="button" class="btn" onclick="openLeaderboard()" data-i18n="leaderboard_btn_small">🏆 Ranking</button>
+        <button type="button" class="btn lb-only" onclick="openLeaderboard()" data-i18n="leaderboard_btn_small">🏆 Ranking</button>
         <button type="button" class="btn ghost" onclick="goHome()" data-i18n="home_btn">Início</button>
       </div>
       <div class="res-extra" id="soloExtra">
@@ -1544,6 +1546,7 @@ function onDisconnect(){
 function onServer(m){
   switch(m.type){
     case 'welcome':      onWelcome(m); break;
+    case 'lb_status':    setLbAvail(!!m.ok); break;
     case 'waiting':      if(m.mode==='quick') queueStale=false; break;   // a tela de espera já está aberta
     case 'presence':     onPresence(m); break;
     case 'room_created': showRoomLink(m.code); break;
@@ -1569,6 +1572,7 @@ const BUILD_MARK = '__'+'BUILD'+'__';   // montado em partes: escrito inteiro, o
 const MY_BUILD = (function(){ const el=document.querySelector('meta[name="duelel-build"]'); return el ? el.getAttribute('content') : null; })();
 let updatePending=false, updateBuild=null;
 function onWelcome(m){
+  if(typeof m.lb==='boolean') setLbAvail(m.lb);   // servidor antigo não manda: fica como estava
   if(typeof m.build!=='string' || !MY_BUILD || MY_BUILD===BUILD_MARK) return;   // servidor antigo ou HTML sem o hash
   updatePending = m.build!==MY_BUILD;
   updateBuild = updatePending ? m.build : null;
@@ -3419,6 +3423,14 @@ function lbSkeleton(){
     list.appendChild(r);
   }
 }
+// ranking disponível (o servidor avisa no welcome e quando muda); guardado para a próxima visita já abrir
+// sem o botão piscar. Sem informação (1ª visita, servidor antigo) o Ranking aparece.
+let lbAvail = lsGet('duelel_lb')!=='0';
+function setLbAvail(ok){
+  lbAvail=ok;
+  lsSet('duelel_lb', ok ? '1' : '0');
+  document.body.classList.toggle('no-lb', !ok);
+}
 function openLeaderboard(){
   lbReturn=currentScreen();
   lbData=null;
@@ -3604,6 +3616,7 @@ $('readyMeRow').addEventListener('keydown',(e)=>{
 /* init */
 (function init(){
   document.body.classList.toggle('is-mobile', IS_MOBILE);
+  document.body.classList.toggle('no-lb', !lbAvail);
   initLangSwitch();
   initInput();
   applyLang();

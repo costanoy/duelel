@@ -58,7 +58,7 @@ Sem a variável `DATABASE_URL` apontando pra um banco Postgres, o servidor sobe 
 - `PG_CA_CERT` (opcional): o certificado da CA do banco (PEM, com as quebras de linha), pra o TLS ser verificado de verdade. Se usar, não coloque `sslmode` na `DATABASE_URL`, senão ele passa por cima dessa configuração.
 - `PORT`: porta HTTP (padrão 8080; o Render define sozinho).
 
-`READY_TIMEOUT_MS`, `CROSS_PLATFORM_AFTER_MS`, `RACE_MAX_MS`, `GRACE_MS` e `PRESENCE_THROTTLE_MS` existem só pra acelerar os testes. Não configure em produção.
+`READY_TIMEOUT_MS`, `CROSS_PLATFORM_AFTER_MS`, `RACE_MAX_MS`, `GRACE_MS`, `PRESENCE_THROTTLE_MS` e `DB_RETRY_MS` existem só pra acelerar os testes. Não configure em produção.
 
 ## Estrutura
 
